@@ -24,7 +24,7 @@ fn main() -> Result<(), io::Error> {
 }
 fn get_path_params(path: &str) -> Option<&str> {
     let params: Vec<&str> = path.split("/").collect();
-    if params.len() != 2 {
+    if params.len() != 3 {
         return None
     } else {
         return Some(params[2])
@@ -49,39 +49,28 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
             break;
         }
     }
-    let response_body: String = if let method = Some("GET") {
+    let (status_line, response_body) = if method == Some("GET") {
         if let Some(path) = path {
             if path == "/" {
-                "HTTP/1.1 200 OK".to_string()
+                ("HTTP/1.1 200 OK", "Welcome!")
+            } else if let Some(param) = get_path_params(path) {
+                ("HTTP/1.1 200 OK", param)
+            } else {
+                ("HTTP/1.1 404 Not Found", "PATH NOT FOUND")
             }
-            else if let Some(params) = get_path_params(path) {
-                params.to_string()
-            }
-            else {
-                "PATH NOT FOUND".to_string()
-            }
-        }
-        else {
-            "PATH NOT FOUND".to_string()
+        } else {
+            ("HTTP/1.1 404 Not Found", "PATH NOT FOUND")
         }
     } else {
-        "Method Not Allowed".to_string()
+        ("HTTP/1.1 405 Method Not Allowed", "Method Not Allowed")
     };
 
-    let status_line = if response_body == "NOT FOUND" {
-        "HTTP/1.1 404 Not Found"
-    } else if response_body == "Method Not Allowed" {
-        "HTTP/1.1 405 Method Not Allowed"
-    } else {
-        "HTTP/1.1 200 OK"
-    };
-
-    let response = format!{
-        "{status_line}\r\nContent-type: text/plain\r\nContent-length: {}\r\n\r\n{}", 
+    let response = format!(
+        "{status_line}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
         response_body.len(),
         response_body
-    };
+    );
 
-    stream.write_all(response.as_bytes())?; 
+    stream.write_all(response.as_bytes())?;
     Ok(())
 } 
