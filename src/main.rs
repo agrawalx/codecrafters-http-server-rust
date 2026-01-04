@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
 use std::net::TcpListener;
-use std::io::Write;
-fn main() {
+use std::{io::{BufReader, Write, BufRead, self}, net::TcpStream};
+fn main() -> Result<(), io::Error> {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
 
@@ -13,15 +13,28 @@ fn main() {
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                let response = "HTTP/1.1 200 OK\r\n\r\n";
-                let stream_clone = _stream.try_clone();
-                if let Ok(mut n) = stream_clone {
-                    n.write_all(response.as_bytes());
-                }
+                handle_client(_stream);
             }
             Err(e) => {
-                println!("error: {}", e);
+                eprintln!("error: {e}");
             }
         }
+    }
+    Ok(())
+}
+
+fn handle_client(mut stream: TcpStream) -> Result<(), io::Error> {
+
+    let mut reader = BufReader::new(stream.try_clone()?); 
+    let mut line = String::new(); 
+    let _ = reader.read_line(&mut line); 
+    let status = match &line[..] {
+        "GET / HTTP/1.1" => "HTTP/1.1 200 OK", 
+        _ => "HTTP/1.1 404 Not Found"
+    }; 
+    let response = format!("{status}\r\n\r\n");
+    match stream.write_all(response.as_bytes()) {
+        Ok(n) => Ok(()),
+        Err(error) => Err(error)
     }
 }
