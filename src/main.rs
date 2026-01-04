@@ -29,7 +29,7 @@ fn handle_client(mut stream: TcpStream) -> Result<(), io::Error> {
     let mut line = String::new(); 
     let _ = reader.read_line(&mut line); 
     let status = match &line[..] {
-        "GET / HTTP/1.1" => "HTTP/1.1 200 OK", 
+        "GET / HTTP/1.1\r\n" => "HTTP/1.1 200 OK", 
         _ => "HTTP/1.1 404 Not Found"
     }; 
     let response = format!("{status}\r\n\r\n");
