@@ -88,11 +88,11 @@ fn route_request(
     directory: &Arc<PathBuf>,
 ) -> (&'static str, String, String,String) {
     if method != "GET" {
-        return ("HTTP/1.1 405 Method Not Allowed",String::new(),0, String::new());
+        return ("HTTP/1.1 405 Method Not Allowed",String::new(),String::new(), String::new());
     }
 
     if path == "/" {
-        return ("HTTP/1.1 200 OK", String::new(),0,String::new());
+        return ("HTTP/1.1 200 OK", String::new(),String::new(),String::new());
     }
 
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
