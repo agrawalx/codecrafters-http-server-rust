@@ -1,82 +1,120 @@
-#[allow(unused_imports)]
-use std::net::TcpListener;
-use std::thread; 
-use std::{io::{BufReader, Write, BufRead, self}, net::TcpStream};
-fn main() -> Result<(), io::Error> {
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
+use std::net::{TcpListener, TcpStream};
+use std::io::{self, BufRead, BufReader, Write};
+use std::thread;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::env;
+use std::sync::Arc;
+
+fn main() -> io::Result<()> {
     println!("Logs from your program will appear here!");
 
-    // TODO: Uncomment the code below to pass the first stage
-    //
-    let listener = TcpListener::bind("127.0.0.1:4221").unwrap();
-    
+    // Parse --directory flag
+    let args: Vec<String> = env::args().collect();
+    let directory = args
+        .windows(2)
+        .find(|w| w[0] == "--directory")
+        .map(|w| PathBuf::from(&w[1]))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    // Shared, read-only ownership across threads
+    let directory = Arc::new(directory);
+
+    let listener = TcpListener::bind("127.0.0.1:4221")?;
+
     for stream in listener.incoming() {
         match stream {
-            Ok(_stream) => {
-                println!("accepted new connection");
-                thread::spawn(|| handle_client(_stream));
+            Ok(stream) => {
+                let dir = Arc::clone(&directory);
+                thread::spawn(move || {
+                    if let Err(e) = handle_client(stream, dir) {
+                        eprintln!("connection error: {e}");
+                    }
+                });
             }
-            Err(e) => {
-                eprintln!("error: {e}");
-            }
+            Err(e) => eprintln!("accept error: {e}"),
         }
     }
+
     Ok(())
 }
-fn get_path_params(path: &str) -> Option<&str> {
-    let params: Vec<&str> = path.split("/").collect();
-    if params.len() == 3 && params[1] == "echo" {
-        return Some(params[2])
-    } else {
-        return None
-    }
-}
 
+fn handle_client(
+    mut stream: TcpStream,
+    directory: Arc<PathBuf>,
+) -> io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
 
-fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
+    // Read request line
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line)?;
+    let request_line = request_line.trim_end();
 
-    let mut reader = BufReader::new(stream.try_clone()?); 
-    let mut line = String::new(); 
-    let _ = reader.read_line(&mut line); 
-    let line = line.trim_end(); 
-    let mut parts = line.split_ascii_whitespace(); 
-    let method = parts.next();
-    let path = parts.next(); 
-    let mut headers = std::collections::HashMap::new();
+    let mut parts = request_line.split_ascii_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+
+    // Read headers
+    let mut headers = HashMap::new();
     loop {
-        let mut header = String::new();
-        reader.read_line(&mut header)?;
-        if header == "\r\n" || header.is_empty() {
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        if line == "\r\n" || line.is_empty() {
             break;
         }
-        if let Some((key, value)) = header.split_once(':') {
-            headers.insert(key.trim().to_string(), value.trim().to_string());
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_string(), v.trim().to_string());
         }
     }
-    let (status_line, response_body) = if method == Some("GET") {
-        if let Some(path) = path {
-            if path == "/" {
-                ("HTTP/1.1 200 OK", "Welcome!")
-            } else if let Some(param) = get_path_params(path) {
-                ("HTTP/1.1 200 OK", param)
-            } else if path == "/user-agent" {
-                ("HTTP/1.1 200 OK", &headers.get("User-Agent").unwrap().clone()[..])
-            } else {
-                ("HTTP/1.1 404 Not Found", "PATH NOT FOUND")
-            }
-        } else {
-            ("HTTP/1.1 404 Not Found", "PATH NOT FOUND")
-        }
-    } else {
-        ("HTTP/1.1 405 Method Not Allowed", "Method Not Allowed")
-    };
+
+    let (status, body) = route_request(method, path, &headers, &directory);
 
     let response = format!(
-        "{status_line}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
-        response_body.len(),
-        response_body
+        "{status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
     );
 
     stream.write_all(response.as_bytes())?;
     Ok(())
-} 
+}
+
+fn route_request(
+    method: &str,
+    path: &str,
+    headers: &HashMap<String, String>,
+    directory: &Arc<PathBuf>,
+) -> (&'static str, String) {
+    if method != "GET" {
+        return ("HTTP/1.1 405 Method Not Allowed", String::new());
+    }
+
+    if path == "/" {
+        return ("HTTP/1.1 200 OK", String::new());
+    }
+
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+
+    match parts.as_slice() {
+        ["echo", value] => (
+            "HTTP/1.1 200 OK",
+            value.to_string()
+        ),
+
+        ["user-agent"] => (
+            "HTTP/1.1 200 OK",
+            headers.get("User-Agent").cloned().unwrap_or_default()
+        ),
+
+        ["files", filename] => {
+            let full_path = directory.join(filename);
+            match fs::read_to_string(full_path) {
+                Ok(contents) => ("HTTP/1.1 200 OK", contents),
+                Err(_) => ("HTTP/1.1 404 Not Found", String::new()),
+            }
+        }
+
+        _ => ("HTTP/1.1 404 Not Found", String::new()),
+    }
+}
