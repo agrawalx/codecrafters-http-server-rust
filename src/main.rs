@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use std::net::TcpListener;
+use std::thread; 
 use std::{io::{BufReader, Write, BufRead, self}, net::TcpStream};
 fn main() -> Result<(), io::Error> {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -13,7 +14,7 @@ fn main() -> Result<(), io::Error> {
         match stream {
             Ok(_stream) => {
                 println!("accepted new connection");
-                handle_client(_stream);
+                thread::spawn(|| handle_client(_stream));
             }
             Err(e) => {
                 eprintln!("error: {e}");
