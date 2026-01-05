@@ -68,11 +68,12 @@ fn handle_client(
         }
     }
 
-    let (status, body) = route_request(method, path, &headers, &directory);
+    let (status, content_type, content_length, body) = route_request(method, path, &headers, &directory);
 
     let response = format!(
-        "{status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
-        body.len(),
+        "{status}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n{}",
+        content_type,
+        content_length,
         body
     );
 
@@ -85,13 +86,13 @@ fn route_request(
     path: &str,
     headers: &HashMap<String, String>,
     directory: &Arc<PathBuf>,
-) -> (&'static str, String) {
+) -> (&'static str, String, String,String) {
     if method != "GET" {
-        return ("HTTP/1.1 405 Method Not Allowed", String::new());
+        return ("HTTP/1.1 405 Method Not Allowed",String::new(),0, String::new());
     }
 
     if path == "/" {
-        return ("HTTP/1.1 200 OK", String::new());
+        return ("HTTP/1.1 200 OK", String::new(),0,String::new());
     }
 
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
@@ -99,22 +100,26 @@ fn route_request(
     match parts.as_slice() {
         ["echo", value] => (
             "HTTP/1.1 200 OK",
+            String::from("text/plain"),
+            value.len().to_string(),
             value.to_string()
         ),
 
         ["user-agent"] => (
             "HTTP/1.1 200 OK",
-            headers.get("User-Agent").cloned().unwrap_or_default()
+            String::from("text/plain"),
+            headers.get("User-Agent").cloned().unwrap_or_default().len().to_string(), 
+            headers.get("User-Agent").cloned().unwrap_or_default(),
         ),
 
         ["files", filename] => {
             let full_path = directory.join(filename);
             match fs::read_to_string(full_path) {
-                Ok(contents) => ("HTTP/1.1 200 OK", contents),
-                Err(_) => ("HTTP/1.1 404 Not Found", String::new()),
+                Ok(contents) => ("HTTP/1.1 200 OK",String::from("application/octet-stream"),contents.len().to_string(), contents),
+                Err(_) => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
             }
         }
 
-        _ => ("HTTP/1.1 404 Not Found", String::new()),
+        _ => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
     }
 }
