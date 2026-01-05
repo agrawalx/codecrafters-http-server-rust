@@ -3,9 +3,10 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::thread;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{PathBuf};
 use std::env;
 use std::sync::Arc;
+use std::fs::File; 
 
 fn main() -> io::Result<()> {
     println!("Logs from your program will appear here!");
@@ -68,7 +69,11 @@ fn handle_client(
         }
     }
 
-    let (status, content_type, content_length, body) = route_request(method, path, &headers, &directory);
+    let mut request_body = String::new(); 
+    reader.read_line(&mut request_body); 
+    let request_body = request_body.trim_end(); 
+
+    let (status, content_type, content_length, body) = route_request(method, path, &headers, &directory, request_body);
 
     let response = format!(
         "{status}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n{}",
@@ -86,40 +91,61 @@ fn route_request(
     path: &str,
     headers: &HashMap<String, String>,
     directory: &Arc<PathBuf>,
+    body:  &str
 ) -> (&'static str, String, String,String) {
-    if method != "GET" {
-        return ("HTTP/1.1 405 Method Not Allowed",String::new(),String::new(), String::new());
-    }
-
-    if path == "/" {
-        return ("HTTP/1.1 200 OK", String::new(),String::new(),String::new());
-    }
-
-    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-
-    match parts.as_slice() {
-        ["echo", value] => (
-            "HTTP/1.1 200 OK",
-            String::from("text/plain"),
-            value.len().to_string(),
-            value.to_string()
-        ),
-
-        ["user-agent"] => (
-            "HTTP/1.1 200 OK",
-            String::from("text/plain"),
-            headers.get("User-Agent").cloned().unwrap_or_default().len().to_string(), 
-            headers.get("User-Agent").cloned().unwrap_or_default(),
-        ),
-
-        ["files", filename] => {
-            let full_path = directory.join(filename);
-            match fs::read_to_string(full_path) {
-                Ok(contents) => ("HTTP/1.1 200 OK",String::from("application/octet-stream"),contents.len().to_string(), contents),
-                Err(_) => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
-            }
+    match method {
+        "GET" => {
+            if path == "/" {
+            return ("HTTP/1.1 200 OK", String::new(),String::new(),String::new());
         }
 
-        _ => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+
+        match parts.as_slice() {
+            ["echo", value] => (
+                "HTTP/1.1 200 OK",
+                String::from("text/plain"),
+                value.len().to_string(),
+                value.to_string()
+            ),
+
+            ["user-agent"] => (
+                "HTTP/1.1 200 OK",
+                String::from("text/plain"),
+                headers.get("User-Agent").cloned().unwrap_or_default().len().to_string(), 
+                headers.get("User-Agent").cloned().unwrap_or_default(),
+            ),
+
+            ["files", filename] => {
+                let full_path = directory.join(filename);
+                match fs::read_to_string(full_path) {
+                    Ok(contents) => ("HTTP/1.1 200 OK",String::from("application/octet-stream"),contents.len().to_string(), contents),
+                    Err(_) => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
+                }
+            }
+
+            _ => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
+            }
+        },
+        "POST" => {
+            let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+            match parts.as_slice() {
+                ["files", filename] =>  {
+                    let full_path = directory.join(filename); 
+                    let file = File::create(full_path); 
+                    match file {
+                        Ok(mut file) => {
+                            file.write_all(body.as_bytes()); 
+                            ("HTTP/1.1 201 Created", String::new(), String::new(), String::new())
+                        },
+                        Err(_) =>  {
+                            ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new())
+                        }
+                    } 
+                }
+                _ => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
+            }
+        }
+        _ => return ("HTTP/1.1 405 Method Not Allowed",String::new(),String::new(), String::new()),
     }
 }
