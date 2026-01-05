@@ -1,5 +1,5 @@
 use std::net::{TcpListener, TcpStream};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write, Read};
 use std::thread;
 use std::collections::HashMap;
 use std::fs;
@@ -68,12 +68,14 @@ fn handle_client(
             headers.insert(k.trim().to_string(), v.trim().to_string());
         }
     }
+    let content_length = headers
+    .get("Content-Length")
+    .and_then(|v| v.parse::<usize>().ok())
+    .unwrap_or(0);
+    let mut body = vec![0; content_length];
+    reader.read_exact(&mut body); 
 
-    let mut request_body = String::new(); 
-    reader.read_line(&mut request_body); 
-    let request_body = request_body.trim_end(); 
-
-    let (status, content_type, content_length, body) = route_request(method, path, &headers, &directory, request_body);
+    let (status, content_type, content_length, body) = route_request(method, path, &headers, &directory, body);
 
     let response = format!(
         "{status}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n{}",
@@ -91,7 +93,7 @@ fn route_request(
     path: &str,
     headers: &HashMap<String, String>,
     directory: &Arc<PathBuf>,
-    body:  &str
+    body:  Vec<u8> 
 ) -> (&'static str, String, String,String) {
     match method {
         "GET" => {
@@ -135,7 +137,7 @@ fn route_request(
                     let file = File::create(full_path); 
                     match file {
                         Ok(mut file) => {
-                            file.write_all(body.as_bytes()); 
+                            file.write_all(&body); 
                             ("HTTP/1.1 201 Created", String::new(), String::new(), String::new())
                         },
                         Err(_) =>  {
@@ -146,6 +148,6 @@ fn route_request(
                 _ => ("HTTP/1.1 404 Not Found", String::new(), String::new(), String::new()),
             }
         }
-        _ => return ("HTTP/1.1 405 Method Not Allowed",String::new(),String::new(), String::new()),
+        _ => return ("HTTP/1.1 405 Method Not Allowed","text/plain".into(),"0".into(), String::new()),
     }
 }
